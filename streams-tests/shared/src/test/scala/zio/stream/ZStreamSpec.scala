@@ -2971,6 +2971,23 @@ object ZStreamSpec extends ZIOBaseSpec {
               _     <- f.join
             } yield assertTrue(count == 0)
           } @@ TestAspect.jvmOnly @@ nonFlaky,
+          test("parallelism is not bounded by buffer size") {
+            val iterations  = 1000
+            val parallelism = 64
+            val bufferSize  = 1
+            for {
+              started <- Ref.make(0)
+              latch   <- Promise.make[Nothing, Unit]
+              f <- ZStream
+                     .range(0, iterations)
+                     .mapZIOPar(parallelism, bufferSize)(_ => started.updateAndGet(_ + 1) *> latch.await)
+                     .runDrain
+                     .fork
+              reached <- Live.live(started.get.delay(10.millis).repeatUntil(_ >= parallelism).timeout(1.second))
+              _       <- latch.succeed(())
+              _       <- f.interrupt
+            } yield assertTrue(reached.contains(parallelism))
+          } @@ TestAspect.jvmOnly @@ nonFlaky,
           test("accumulates parallel errors") {
             sealed abstract class DbError extends Product with Serializable
             case object Missing           extends DbError
