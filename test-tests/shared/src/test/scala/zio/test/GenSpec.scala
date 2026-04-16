@@ -701,6 +701,14 @@ object GenSpec extends ZIOBaseSpec {
         assert(a)(hasSize(equalTo(100))) &&
         assert(b)(hasSize(equalTo(100)))
     },
+    test("runCollectN resamples random values after deterministic generators") {
+      val gen = for {
+        id <- Gen.uuid
+        _  <- Gen.fromIterable(1 to 100)
+      } yield id
+
+      assertZIO(gen.runCollectN(20).map(_.distinct.size))(isGreaterThan(1))
+    },
     test("runHead") {
       assertZIO(Gen.int(-10, 10).runHead)(isSome(isWithin(-10, 10)))
     },
@@ -776,6 +784,40 @@ object GenSpec extends ZIOBaseSpec {
       check(Gen.setOfN(2)(Gen.fromIterable(List(1, 2, 3)))) { set =>
         assertTrue(set.size == 2)
       }
-    }
-  )
+    },
+    suite("determinism")(
+      test("fromIterable and then nondeterministic") {
+        val gen = for {
+          i  <- Gen.fromIterable(1 to 3)
+          id <- Gen.uuid
+        } yield (i, id)
+
+        val deterministic1    = gen.samples(None).map(_.value._1).runCollect
+        val deterministic2    = gen.samples(None).map(_.value._2).runCollect
+        val nondeterministic1 = gen.samples(Some(3)).map(_.value._1).runCollect
+        val nondeterministic2 = gen.samples(Some(3)).map(_.value._2).runCollect
+
+        assertZIO(deterministic1)(equalTo(Chunk(1, 2, 3))) &&
+        assertZIO(deterministic2.map(_.toSet))(hasSize(equalTo(3))) &&
+        assertZIO(nondeterministic1)(forall(isOneOf(1 to 3))) &&
+        assertZIO(nondeterministic2.map(_.toSet))(hasSize(equalTo(3)))
+      },
+      test("nondeterministic and then fromIterable") {
+        val gen = for {
+          id <- Gen.uuid
+          i  <- Gen.fromIterable(1 to 3)
+        } yield (i, id)
+
+        val deterministic1    = gen.samples(None).map(_.value._1).runCollect
+        val deterministic2    = gen.samples(None).map(_.value._2).runCollect
+        val nondeterministic1 = gen.samples(Some(3)).map(_.value._1).runCollect
+        val nondeterministic2 = gen.samples(Some(3)).map(_.value._2).runCollect
+
+        assertZIO(deterministic1)(equalTo(Chunk(1, 2, 3))) &&
+        assertZIO(deterministic2.map(_.toSet))(hasSize(equalTo(1))) &&
+        assertZIO(nondeterministic1)(forall(isOneOf(1 to 3))) &&
+        assertZIO(nondeterministic2.map(_.toSet))(hasSize(equalTo(3)))
+      }
+    )
+  ) @@ nonFlaky
 }
